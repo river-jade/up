@@ -31,6 +31,7 @@ SUBJECTS = {
     "transfer to other account has been successful (no reply)": "transfer",
     "top up gopay successful (no reply)": "gopay",
     "transfer virtual account successful (do not reply)": "virtual_account",
+    "pln prepaid purchase successful (do not reply)": "pln_prepaid",
 }
 MONTHS = {
     name: number
@@ -45,6 +46,7 @@ LABELS = {
     "status", "reference no", "to merchant", "payment date", "amount", "total",
     "date of transaction", "recipient name", "notes", "top up date", "biller",
     "top up amount", "admin fee", "transaction date", "service provider", "virtual account name",
+    "product", "idpel",
 }
 
 
@@ -125,8 +127,10 @@ def parse_email(email):
         label = " ".join(cells[0].get_text(" ", strip=True).split()).casefold().rstrip(" .:")
         if label == "total amount":
             label = "total"
-        elif label == "reference number":
+        elif label in {"reference number", "bank ref"}:
             label = "reference no"
+        elif label == "ipdel":  # PLN customer ID, as misspelled in the PLN template
+            label = "idpel"
         if label in LABELS:
             if label in fields:
                 raise ImportProblem("repeated transaction fields; forward one notification per email")
@@ -144,10 +148,14 @@ def parse_email(email):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9/_-]{0,127}", reference):
         raise ImportProblem("invalid bank reference")
     date_label = {"qris": "payment date", "transfer": "date of transaction", "gopay": "top up date",
-                  "virtual_account": "transaction date"}[kind]
+                  "virtual_account": "transaction date", "pln_prepaid": "payment date"}[kind]
     occurred_at = parse_bank_date(required(date_label))
     amount_label = "top up amount" if kind == "gopay" else "amount"
-    amount = parse_amount(required(amount_label))
+    # PLN prepaid notifications report only Total Amount.
+    if kind == "pln_prepaid" and "amount" not in fields:
+        amount = parse_amount(required("total"))
+    else:
+        amount = parse_amount(required(amount_label))
     # QRIS and virtual-account notifications can report only Amount.
     if kind in {"qris", "virtual_account"} and "total" not in fields:
         total = amount
@@ -167,6 +175,15 @@ def parse_email(email):
         description = provider if provider.casefold() == name.casefold() else f"{provider} - {name}"
         if "admin fee" in fields and amount + parse_amount(required("admin fee")) != total:
             raise ImportProblem("virtual-account amount and fee do not match the confirmed total")
+    elif kind == "pln_prepaid":
+        if required("product").casefold() != "pln prepaid":
+            raise ImportProblem("unsupported PLN product")
+        if "admin fee" in fields and amount + parse_amount(required("admin fee")) != total:
+            raise ImportProblem("PLN amount and fee do not match the confirmed total")
+        # The customer ID (IDPEL) identifies the meter when several are topped up.
+        description = "PLN Prepaid"
+        if fields.get("idpel"):
+            description += " - " + fields["idpel"]
     else:
         if required("biller").casefold() != "gopay":
             raise ImportProblem("unsupported top-up biller")

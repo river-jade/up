@@ -164,7 +164,10 @@ pasted rows. Pasted values do not change when future rates move. A lookup failur
 to proceed manually. There is no automatic fallback to the old divisor.
 
 Supported notifications are successful QRIS payments, outgoing bank transfers,
-virtual-account payments, and GoPay top-ups. GoPay top-ups are expenses including the confirmed admin fee.
+virtual-account payments, GoPay top-ups, and PLN prepaid electricity purchases.
+PLN prepaid purchases use the Payment Date and Total Amount, described as
+`PLN Prepaid - <IDPEL>` so each meter's customer ID is visible. The token in the
+attached PDF is not read. GoPay top-ups are expenses including the confirmed admin fee.
 Virtual-account payments use the notification's transaction date and amount,
 with the service provider and virtual-account name as the description. This
 template has no separate fee or total; no extra fee is assumed. If an explicit

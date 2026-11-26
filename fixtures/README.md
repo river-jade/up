@@ -19,3 +19,11 @@ provider, and account name. It is in a subdirectory so the original three-messag
 ```sh
 python danamon.py 2024-10-01 --fixtures fixtures/virtual_account --rate 12636
 ```
+
+`pln_prepaid/purchase.json` is a sanitized PLN prepaid electricity purchase. It keeps
+the original template's labels, including the bank's `IPDEL` spelling and a Total
+Amount with no decimal part, with fictional reference, date, customer ID and names:
+
+```sh
+python danamon.py 2024-10-01 --fixtures fixtures/pln_prepaid --rate 12636
+```
