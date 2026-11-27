@@ -15,7 +15,7 @@ import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from email import policy
 from email.errors import MessageError
@@ -528,8 +528,6 @@ def main(argv=None):
     parser.add_argument("since", type=date.fromisoformat, help="inclusive bank transaction date, YYYY-MM-DD")
     parser.add_argument("--until", type=date.fromisoformat,
                         help="exclusive bank transaction end date, YYYY-MM-DD")
-    parser.add_argument("--email-since", type=date.fromisoformat,
-                        help="fetch outer emails after midnight UTC on YYYY-MM-DD; default: all email history")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--preview", action="store_true", help="review without copying (the default)")
     modes.add_argument("--copy", action="store_true", help="show preview and copy validated rows without prompting")
@@ -542,8 +540,6 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.until is not None and args.until <= args.since:
         parser.error("--until must be later than the start date")
-    if args.fixtures and args.email_since is not None:
-        parser.error("--email-since applies to live email retrieval, not --fixtures")
     try:
         with requests.Session() as session:
             if args.fixtures:
@@ -552,11 +548,12 @@ def main(argv=None):
                 api_key, inbox_id = os.getenv("AGENTMAIL_API_KEY"), os.getenv("AGENTMAIL_INBOX_ID")
                 if not api_key or not inbox_id:
                     raise ImportProblem("set AGENTMAIL_API_KEY and AGENTMAIL_INBOX_ID, or use --fixtures")
-                print("Reading AgentMail inbox…", file=sys.stderr)
-                if args.email_since is not None:
-                    print(f"Email timestamp cutoff: {args.email_since} 00:00 UTC (outer emails).", file=sys.stderr)
+                # A notification can only arrive after its transaction, so older mail is skipped.
+                # Starting a day early covers Indonesian local dates (UTC+7 to +9) against UTC.
+                email_since = args.since - timedelta(days=1)
+                print(f"Reading AgentMail inbox: emails received after {email_since} 00:00 UTC…", file=sys.stderr)
                 cache = None if args.no_cache else MessageCache.default(inbox_id)
-                emails = fetch_emails(session, api_key, inbox_id, email_since=args.email_since, cache=cache)
+                emails = fetch_emails(session, api_key, inbox_id, email_since=email_since, cache=cache)
                 if cache is not None:
                     print(f"Message cache: {cache.hits} reused, {cache.misses} downloaded.", file=sys.stderr)
             batch = build_batch(emails, args.since, args.until)

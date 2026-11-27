@@ -103,20 +103,15 @@ python danamon.py 2026-10-20 --copy
 python danamon.py 2026-10-20 --copy --rate 12636
 ```
 
-To avoid fetching older inbox messages, add `--email-since`:
-
-```fish
-python danamon.py 2026-10-01 --until 2026-11-01 --email-since 2026-10-29 --preview
-```
-
-This asks AgentMail for emails after **29 October at 00:00 UTC**, then selects
-October transactions from their contents. The email cutoff uses AgentMail's
-outer-message timestamp, not the bank transaction date or the dates of attached
-notifications. A newly forwarded batch can therefore contain older transactions.
-UTC midnight is 08:00 in Bali; choose an earlier date for overlap if needed.
-Omit this option to scan all available email history. It cannot be combined with
-`--fixtures`, which have no consistent outer email timestamps. This filter does
-not track which transactions have already been pasted.
+The start date also limits which emails are read. A notification can only arrive
+after its transaction (forwarding only makes it later), so AgentMail is asked for
+emails received after **00:00 UTC on the day before** the start date. The extra day
+covers Indonesian local bank dates (UTC+7 to +9) against AgentMail's UTC
+timestamps. The preview shows this cutoff. A Gmail backfill forwarded today still
+counts as received today, so it is included and its attached notifications are
+then filtered by bank date. `--until` does not limit emails, because a later
+forward can contain earlier transactions. This filter does not track which
+transactions have already been pasted.
 
 Check the preview's timestamps, descriptions, count, total, and exchange-rate date.
 After copying, select **column A of the first empty row** in the Danamon tab and
@@ -247,16 +242,15 @@ never stops an import, and a damaged entry is downloaded again. The preview show
 how many messages were reused and downloaded. The cache only stores downloads; it
 does not record which transactions have been pasted.
 
-`--email-since` remains the quickest option for a first run on a new machine or
-after clearing the cache, because it shortens the listing itself.
+Because emails received before the start date are skipped, a recent start date
+is also quick on a new machine or after clearing the cache.
 
 ### AgentMail and forwarding limitations
 
 The script lists available messages in the configured inbox, including read
 messages, following `next_page_token` until the last page. A fixed `before`
-message-timestamp boundary keeps the scan bounded. By default there is no lower
-email timestamp filter; `--email-since` supplies one through the API's `after`
-parameter on every page. The bank-date boundary is applied **after** parsing,
+message-timestamp boundary keeps the scan bounded. The lower email boundary, the day
+before the start date, is sent as the API's `after` parameter on every page. The bank-date boundary is applied **after** parsing,
 so forwarding old notifications today works. A full scan can be slow for a large
 inbox. Deleted or unavailable messages cannot be recovered by this importer.
 The listing uses AgentMail's defaults, which exclude spam, blocked,

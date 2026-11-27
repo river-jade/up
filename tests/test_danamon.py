@@ -453,8 +453,9 @@ def test_live_cli_uses_agentmail_configuration(monkeypatch):
 def test_email_since_is_preserved_across_pages_without_filtering_bank_dates():
     first, second = email(), email('gopay_topup')
     session = Mock()
-    session.get.side_effect = [page([first], 'next-page'), page([second]),
-                               response(message_data(first)), response(message_data(second))]
+    session.get.side_effect = router([page([first], 'next-page'), page([second])], {
+        '/messages/' + first['id']: response(message_data(first)),
+        '/messages/' + second['id']: response(message_data(second))})
     messages = d.fetch_emails(session, 'key', 'inbox', email_since=date(2024, 10, 25))
     calls = session.get.call_args_list
     assert calls[0].kwargs['params']['after'] == '2024-10-25T00:00:00Z'
@@ -465,28 +466,29 @@ def test_email_since_is_preserved_across_pages_without_filtering_bank_dates():
     assert batch.transactions[0].occurred_at.date() == date(2024, 10, 3)
 
 
-def test_email_since_cli_passes_cutoff_to_retrieval(monkeypatch, capsys):
+def test_start_date_sets_email_cutoff_one_day_earlier(monkeypatch, capsys):
     monkeypatch.setenv('AGENTMAIL_API_KEY', 'key')
     monkeypatch.setenv('AGENTMAIL_INBOX_ID', 'inbox')
     fetch = Mock(return_value=[email()])
     monkeypatch.setattr(d, 'fetch_emails', fetch)
-    assert d.main(['2024-10-01', '--until', '2024-11-01', '--email-since', '2024-10-25',
-                   '--rate', str(RATE), '--tsv']) == 0
-    assert fetch.call_args.kwargs['email_since'] == date(2024, 10, 25)
+    assert d.main(['2024-10-01', '--until', '2024-11-01', '--rate', str(RATE), '--tsv']) == 0
+    assert fetch.call_args.kwargs['email_since'] == date(2024, 9, 30)
     assert isinstance(fetch.call_args.kwargs['cache'], d.MessageCache)
     output = capsys.readouterr()
-    assert '2024-10-25 00:00 UTC (outer emails)' in output.err
+    assert 'emails received after 2024-09-30 00:00 UTC' in output.err
     assert output.out.startswith('11/10/2024 14:35\t')
 
 
-@pytest.mark.parametrize('args', [
-    ['--email-since', 'not-a-date'],
-    ['--email-since', '2024-02-30'],
-    ['--email-since', '2024-10-25', '--fixtures', str(FIXTURES)],
-])
-def test_email_since_invalid_arguments_fail_before_network(args):
+def test_email_since_option_removed():
     with pytest.raises(SystemExit) as caught:
-        d.main(['2024-10-01'] + args)
+        d.main(['2024-10-01', '--email-since', '2024-10-25'])
+    assert caught.value.code == 2
+
+
+@pytest.mark.parametrize('start', ['not-a-date', '2024-02-30'])
+def test_invalid_start_date_fails_before_network(start):
+    with pytest.raises(SystemExit) as caught:
+        d.main([start])
     assert caught.value.code == 2
 
 
