@@ -21,10 +21,12 @@ RATE = Decimal("12636")
 
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch):
+def no_network(monkeypatch, tmp_path):
     def blocked(*args, **kwargs):
         raise AssertionError("tests must not contact live services")
     monkeypatch.setattr(requests.Session, "request", blocked)
+    # The CLI enables the message cache; never touch the real ~/.cache in tests.
+    monkeypatch.setenv("DANAMON_CACHE_DIR", str(tmp_path / "cache"))
 
 
 def email(name="qris"):
@@ -53,6 +55,25 @@ def response(data, status=200):
     result.status_code = status
     result._content = json.dumps(data).encode()
     return result
+
+
+def router(pages, details):
+    """Answer listing pages in order and message/attachment GETs by URL suffix.
+
+    Messages are retrieved in parallel, so their request order is not fixed.
+    """
+    pages = iter(pages)
+
+    def get(url, **kwargs):
+        if url.endswith("/messages"):
+            return next(pages)
+        for suffix, result in details.items():
+            if url.endswith(suffix):
+                if isinstance(result, BaseException):
+                    raise result
+                return result
+        raise AssertionError("unexpected URL " + url)
+    return get
 
 
 def message_data(message):
@@ -229,13 +250,14 @@ def test_paginated_agentmail_and_original_forwarded_html():
     first, second = email(), email("bank_transfer")
     first["id"] = "<forward/a@example.com>"
     session = Mock()
-    session.get.side_effect = [page([first], "page-two"), page([second]),
-                               response(message_data(first)), response(message_data(second))]
+    session.get.side_effect = router([page([first], "page-two"), page([second])], {
+        "/messages/%3Cforward%2Fa%40example.com%3E": response(message_data(first)),
+        "/messages/" + second["id"]: response(message_data(second))})
     messages = d.fetch_emails(session, "secret", "inbox")
     assert [d.parse_email(message) for message in messages] == [d.parse_email(first), d.parse_email(second)]
     calls = session.get.call_args_list
     assert calls[0].args[0] == "https://api.agentmail.to/v0/inboxes/inbox/messages"
-    assert calls[2].args[0].endswith("/messages/%3Cforward%2Fa%40example.com%3E")
+    assert any(call.args[0].endswith("/messages/%3Cforward%2Fa%40example.com%3E") for call in calls[2:])
     assert calls[0].kwargs["params"]["before"] == calls[1].kwargs["params"]["before"]
     assert calls[0].kwargs["params"]["before"].endswith("Z")
     assert calls[0].kwargs["params"]["ascending"] == "true"
@@ -327,7 +349,9 @@ def test_http_errors_identify_listing_or_message_retrieval():
 
 def test_mid_retrieval_failure_never_returns_partial_batch():
     session = Mock()
-    session.get.side_effect = [page([email(), email("bank_transfer")]), response(message_data(email())), requests.Timeout()]
+    session.get.side_effect = router([page([email(), email("bank_transfer")])], {
+        "/messages/" + email()["id"]: response(message_data(email())),
+        "/messages/" + email("bank_transfer")["id"]: requests.Timeout()})
     with pytest.raises(d.ImportProblem):
         d.fetch_emails(session, "key", "inbox")
 
@@ -448,7 +472,8 @@ def test_email_since_cli_passes_cutoff_to_retrieval(monkeypatch, capsys):
     monkeypatch.setattr(d, 'fetch_emails', fetch)
     assert d.main(['2024-10-01', '--until', '2024-11-01', '--email-since', '2024-10-25',
                    '--rate', str(RATE), '--tsv']) == 0
-    assert fetch.call_args.kwargs == {'email_since': date(2024, 10, 25)}
+    assert fetch.call_args.kwargs['email_since'] == date(2024, 10, 25)
+    assert isinstance(fetch.call_args.kwargs['cache'], d.MessageCache)
     output = capsys.readouterr()
     assert '2024-10-25 00:00 UTC (outer emails)' in output.err
     assert output.out.startswith('11/10/2024 14:35\t')

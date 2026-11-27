@@ -230,6 +230,26 @@ notifications directly: an `.eml` that itself contains attached emails requires
 review rather than silently omitting its contents. This does not import PDFs,
 Drive links, or plaintext-only notifications.
 
+### Speed and the local message cache
+
+Nearly all run time is AgentMail round trips (about 0.7 s each from Bali), not
+parsing. The importer retrieves up to 8 messages at once, and keeps a private local
+copy of each notification's HTML and each attached `.eml` it downloads. Received
+messages do not change, so later runs only download new mail. The inbox listing is
+still fetched every run, so deleted messages are not imported from the cache.
+
+The cache lives in `~/.cache/danamon/agentmail/<inbox hash>/`, outside the
+repository, with owner-only permissions and hashed file names. It contains bank
+notification contents, so treat it like `private_emails/`. Set
+`DANAMON_CACHE_DIR` to put it elsewhere, use `--no-cache` to download everything
+again for one run, or delete the directory to clear it. A cache write failure
+never stops an import, and a damaged entry is downloaded again. The preview shows
+how many messages were reused and downloaded. The cache only stores downloads; it
+does not record which transactions have been pasted.
+
+`--email-since` remains the quickest option for a first run on a new machine or
+after clearing the cache, because it shortens the listing itself.
+
 ### AgentMail and forwarding limitations
 
 The script lists available messages in the configured inbox, including read

@@ -3,13 +3,17 @@
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
+import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -26,6 +30,8 @@ from bs4 import BeautifulSoup
 AGENTMAIL_URL = "https://api.agentmail.to/v0"
 RATE_URL = "https://api.frankfurter.dev/v2/rate/aud/idr"
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+# AgentMail responses take ~0.7 s each from Bali; a few parallel requests hide most of that.
+FETCH_WORKERS = 8
 SUBJECTS = {
     "qris payment successful (do not reply)": "qris",
     "transfer to other account has been successful (no reply)": "transfer",
@@ -326,7 +332,85 @@ def fetch_attachment(session, message_url, attachment, headers):
     return bytes(content)
 
 
-def fetch_emails(session, api_key, inbox_id, email_since=None):
+class MessageCache:
+    """Private on-disk copies of AgentMail messages and attached emails.
+
+    A received message never changes, so its HTML and attachments are reused by
+    message ID. Listing still happens every run, so deleted mail is not imported.
+    """
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.hits = self.misses = 0
+        self._lock = threading.Lock()
+
+    @classmethod
+    def default(cls, inbox_id):
+        base = os.getenv("DANAMON_CACHE_DIR") or Path.home() / ".cache" / "danamon"
+        return cls(Path(base) / "agentmail" / hashlib.sha256(inbox_id.encode()).hexdigest()[:16])
+
+    def _path(self, *key, suffix):
+        name = hashlib.sha256("\0".join(key).encode()).hexdigest()
+        return self.directory / (name + suffix)
+
+    def _count(self, hit):
+        with self._lock:
+            if hit:
+                self.hits += 1
+            else:
+                self.misses += 1
+
+    def _read(self, path):
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
+
+    def _write(self, path, content):
+        # Failing to cache never fails the import; the next run downloads again.
+        try:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(dir=self.directory, prefix=".tmp-")
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(content)
+                os.replace(temporary, path)
+            except BaseException:
+                os.unlink(temporary)
+                raise
+        except OSError:
+            pass
+
+    def message(self, inbox_id, message_id):
+        content = self._read(self._path(inbox_id, message_id, suffix=".json"))
+        try:
+            data = json.loads(content) if content is not None else None
+        except ValueError:
+            data = None
+        if (not isinstance(data, dict) or data.get("inbox_id") != inbox_id
+                or data.get("message_id") != message_id):
+            self._count(False)
+            return None
+        self._count(True)
+        return data
+
+    def store_message(self, message):
+        data = {key: message.get(key) for key in ("inbox_id", "message_id", "subject", "html")}
+        self._write(self._path(data["inbox_id"], data["message_id"], suffix=".json"),
+                    json.dumps(data).encode())
+
+    def attachment(self, inbox_id, message_id, attachment_id):
+        content = self._read(self._path(inbox_id, message_id, attachment_id, suffix=".eml"))
+        if content is not None and len(content) > MAX_ATTACHMENT_BYTES:
+            content = None
+        self._count(content is not None)
+        return content
+
+    def store_attachment(self, inbox_id, message_id, attachment_id, content):
+        self._write(self._path(inbox_id, message_id, attachment_id, suffix=".eml"), content)
+
+
+def fetch_emails(session, api_key, inbox_id, email_since=None, cache=None, workers=FETCH_WORKERS):
     # Filter outer email timestamps at the API; bank dates are filtered after parsing.
     url = f"{AGENTMAIL_URL}/inboxes/{quote(inbox_id, safe='')}/messages"
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
@@ -356,32 +440,53 @@ def fetch_emails(session, api_key, inbox_id, email_since=None):
         tokens.add(token)
         params["page_token"] = token
 
-    emails = []
-    for preview in previews:
+    def retrieve(preview):
         email = {"id": preview["message_id"], "subject": preview.get("subject")}
+        message_url = f"{url}/{quote(email['id'], safe='')}"
         attachments = preview.get("attachments") or []
         if not isinstance(attachments, list) or any(not isinstance(a, dict) for a in attachments):
             raise ImportProblem("AgentMail returned invalid attachments; nothing exported")
         attachments = [a for a in attachments if is_email_attachment(a)]
+        found = []
         try:
             subject_kind(email["subject"])
         except ImportProblem:
             if not attachments:
-                emails.append(email)  # Unknown mail still needs review; batch wrappers do not.
+                found.append(email)  # Unknown mail still needs review; batch wrappers do not.
         else:
-            message = get_json(session, f"{url}/{quote(email['id'], safe='')}",
-                               "AgentMail message retrieval", headers=headers)
-            if (not isinstance(message, dict) or message.get("message_id") != email["id"]
-                    or message.get("inbox_id") != inbox_id):
-                raise ImportProblem("AgentMail returned an invalid or mismatched message; nothing exported")
+            message = cache.message(inbox_id, email["id"]) if cache else None
+            if message is None:
+                message = get_json(session, message_url, "AgentMail message retrieval", headers=headers)
+                if (not isinstance(message, dict) or message.get("message_id") != email["id"]
+                        or message.get("inbox_id") != inbox_id):
+                    raise ImportProblem("AgentMail returned an invalid or mismatched message; nothing exported")
+                if cache:
+                    cache.store_message(message)
             # extracted_html can remove the original bank notification from a forward.
-            emails.append({**email, "subject": message.get("subject"), "body": message.get("html")})
+            found.append({**email, "subject": message.get("subject"), "body": message.get("html")})
         for number, attachment in enumerate(attachments, 1):
-            message_url = f"{url}/{quote(email['id'], safe='')}"
-            content = fetch_attachment(session, message_url, attachment, headers)
+            attachment_id = attachment.get("attachment_id")
+            content = None
+            if cache and isinstance(attachment_id, str) and attachment_id:
+                content = cache.attachment(inbox_id, email["id"], attachment_id)
+            if content is None:
+                content = fetch_attachment(session, message_url, attachment, headers)
+                if cache:
+                    cache.store_attachment(inbox_id, email["id"], attachment_id, content)
             # Put the attachment number first so even truncated diagnostics identify it.
             identifier = f"attachment {number} ({attachment.get('filename') or 'email.eml'}) in {email['id']}"
-            emails.append(parse_eml(content, identifier))
+            found.append(parse_eml(content, identifier))
+        return found
+
+    # Retrieve in parallel but keep listing order; any failure stops the whole export.
+    pool = ThreadPoolExecutor(max_workers=max(1, workers))
+    futures = [pool.submit(retrieve, preview) for preview in previews]
+    try:
+        emails = [email for future in futures for email in future.result()]
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown()
     return emails
 
 
@@ -432,6 +537,8 @@ def main(argv=None):
     parser.add_argument("--rate", type=validate_rate, help="manual IDR per AUD divisor; otherwise fetch latest ECB rate")
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="read local email JSON (id, subject, body) instead of the API")
     parser.add_argument("--skip-invalid", action="store_true", help="export valid rows despite reported review items")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="download every message again instead of reusing the local message cache")
     args = parser.parse_args(argv)
     if args.until is not None and args.until <= args.since:
         parser.error("--until must be later than the start date")
@@ -448,7 +555,10 @@ def main(argv=None):
                 print("Reading AgentMail inbox…", file=sys.stderr)
                 if args.email_since is not None:
                     print(f"Email timestamp cutoff: {args.email_since} 00:00 UTC (outer emails).", file=sys.stderr)
-                emails = fetch_emails(session, api_key, inbox_id, email_since=args.email_since)
+                cache = None if args.no_cache else MessageCache.default(inbox_id)
+                emails = fetch_emails(session, api_key, inbox_id, email_since=args.email_since, cache=cache)
+                if cache is not None:
+                    print(f"Message cache: {cache.hits} reused, {cache.misses} downloaded.", file=sys.stderr)
             batch = build_batch(emails, args.since, args.until)
             print(f"{len(emails)} emails (including attached emails); {batch.duplicates} duplicate copies; "
                   f"{batch.excluded} transactions outside the date range.", file=sys.stderr)

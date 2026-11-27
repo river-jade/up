@@ -6,7 +6,7 @@ import pytest
 import requests
 
 import danamon as d
-from test_danamon import FIXTURES, SINCE, RATE, change_field, email, message_data, response
+from test_danamon import FIXTURES, SINCE, RATE, change_field, email, message_data, response, router
 
 
 def eml(name="qris", charset="utf-8", cte="quoted-printable"):
@@ -55,8 +55,9 @@ def test_bulk_attachments_reuse_parser_and_deduplicate_direct_copy(monkeypatch):
     wrapper, metadata = attachment_setup(names)
     direct = message_data(email())
     session = Mock()
-    session.get.side_effect = [response({"messages": [wrapper, direct]}),
-                              *(response(item) for item in metadata), response(direct)]
+    session.get.side_effect = router([response({"messages": [wrapper, direct]})], {
+        **{"/attachments/" + item["attachment_id"].replace("/", "%2F"): response(item) for item in metadata},
+        "/messages/" + direct["message_id"]: response(direct)})
     get = Mock(side_effect=[download(eml(name).as_bytes()) for name in names])
     monkeypatch.setattr(requests, "get", get)
     messages = d.fetch_emails(session, "API-SECRET", "inbox")
