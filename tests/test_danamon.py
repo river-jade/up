@@ -21,12 +21,10 @@ RATE = Decimal("12636")
 
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch, tmp_path):
+def no_network(monkeypatch):
     def blocked(*args, **kwargs):
         raise AssertionError("tests must not contact live services")
     monkeypatch.setattr(requests.Session, "request", blocked)
-    # The CLI enables the message cache; never touch the real ~/.cache in tests.
-    monkeypatch.setenv("DANAMON_CACHE_DIR", str(tmp_path / "cache"))
 
 
 def email(name="qris"):
@@ -473,7 +471,6 @@ def test_start_date_sets_email_cutoff_one_day_earlier(monkeypatch, capsys):
     monkeypatch.setattr(d, 'fetch_emails', fetch)
     assert d.main(['2024-10-01', '--until', '2024-11-01', '--rate', str(RATE), '--tsv']) == 0
     assert fetch.call_args.kwargs['email_since'] == date(2024, 9, 30)
-    assert isinstance(fetch.call_args.kwargs['cache'], d.MessageCache)
     output = capsys.readouterr()
     assert 'emails received after 2024-09-30 00:00 UTC' in output.err
     assert output.out.startswith('11/10/2024 14:35\t')
