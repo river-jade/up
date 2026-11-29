@@ -1,0 +1,31 @@
+[project]
+name = "up"
+version = "0.1.0"
+description = "Budget import scripts for Up Bank and Danamon"
+readme = "README.md"
+authors = [
+    { name = "River Satya", email = "river.satya@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "beautifulsoup4>=4.12,<5",
+    "pymaybe==0.1.6",
+    "python-dotenv>=1.2.4",
+    "requests==2.31.0",
+]
+
+[project.scripts]
+up = "up:main"
+danamon = "danamon:cli"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["up", "danamon"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<9",
+]

@@ -22,6 +22,11 @@ from urllib.parse import quote, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+
+# The project's .env (src/danamon/__init__.py -> repository root). Variables
+# already set in the environment take priority over the file.
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 AGENTMAIL_URL = "https://api.agentmail.to/v0"
@@ -497,5 +502,11 @@ def main(argv=None):
         return 130
 
 
-if __name__ == "__main__":
+def cli():
+    """Command-line entry point: load settings from the project's .env, then run."""
+    load_dotenv(ENV_FILE)
     sys.exit(main())
+
+
+if __name__ == "__main__":
+    cli()

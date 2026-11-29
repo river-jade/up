@@ -1,50 +1,54 @@
 # Budget import scripts
 
-## Shared environment (fish / VirtualFish)
+## Setup (uv)
 
-Both scripts use the existing VirtualFish environment named `up`. Activate it
-from either project directory; no repository-local `.venv` is needed:
+The project is managed with [uv](https://docs.astral.sh/uv/). Dependencies for
+**both** importers are declared in `pyproject.toml` and pinned in `uv.lock`; uv
+creates the project's `.venv` and installs Python 3.13 if needed. From this
+repository:
 
 ```fish
-vf activate up
-python -m pip install -r requirements.txt
+uv sync
 ```
 
-Run the install command from this repository. `requirements.txt` contains the
-runtime dependencies for **both** importers; `requirements-dev.txt` adds the test
-dependencies. On a machine without the environment, create it with `vf new up`
-first. The scripts support Python 3.9 or newer; Danamon's tests pass in the shared
-Python 3.9 environment and the original Python 3.13 development environment.
+Run either importer through uv, from anywhere inside the repository:
 
-After activation, use the same `python` for `up.py` and `danamon.py`. VirtualFish
-activation applies to the current shell, so run `vf activate up` in each new
-terminal where you use the scripts. Use `vf deactivate` when finished.
+```fish
+uv run up 2026-10-01
+uv run danamon 2026-10-20 --preview
+```
+
+To use plain `up` and `danamon` commands from any directory, install them once as
+an editable uv tool. Code changes take effect immediately; rerun this only when
+commands or dependencies change:
+
+```fish
+uv tool install --editable . --force
+```
+
+### Settings (`.env`)
+
+Both commands read their settings from the ignored `.env` file in this
+repository, wherever you run them from. Copy `.env.example` to `.env` and fill in
+the values. It uses plain `KEY='value'` lines. Variables already set in your
+shell take priority over the file, so a one-off `env UP_ACCOUNT_ID=... up ...`
+still works. There is no need to `source .env`.
 
 ## Up
 
 This is a simple Python script to poll the Up Banking API and retrieve the most recent transactions. It prints the output to standard out in TSV format, with the same columns as the CSV export from the app. Much more convenient in my experience than exporting from the app, and importing the CSV file from there.
 
-I usually run it like this `up.py 2024-05-17 | pbcopy`, which allows me to easily paste it into a spreadsheet.
+I usually run it like this `up 2024-05-17 | pbcopy`, which allows me to easily paste it into a spreadsheet.
 
-Up reads `UP_ACCOUNT_ID` and `UP_ACCESS_TOKEN` from the environment. Both belong
-in the same ignored `.env` used by Danamon. In fish, use `set -gx` assignments
-as shown in `.env.fish.example`, then run:
-
-```fish
-vf activate up
-source .env
-python up.py 2026-10-01
-```
-
-Source `.env` in each new terminal; neither importer loads it automatically.
-The previous `env.sh` is no longer needed. Missing Up settings stop the import
+Up reads `UP_ACCOUNT_ID` and `UP_ACCESS_TOKEN` from the environment or from the
+shared `.env` (see [Settings](#settings-env)). Missing Up settings stop the import
 before contacting the API.
 
 ## Danamon
 
-`danamon.py` reads notification emails for one Danamon source account from an
+`danamon` reads notification emails for one Danamon source account from an
 AgentMail inbox, previews a batch, and optionally copies five-column TSV to the
-macOS clipboard. It does not access Google Sheets. `up.py` is independent and
+macOS clipboard. It does not access Google Sheets. `up` is independent and
 unchanged by the Danamon implementation.
 
 The required start date is **inclusive**, using the date printed in the bank's
@@ -55,35 +59,29 @@ timezone do not determine ledger timestamps.
 
 ### Setup
 
-Activate the shared `up` environment as described above.
+Set up the project as described in [Setup](#setup-uv).
 For live imports, set `AGENTMAIL_API_KEY` to your AgentMail API key and
-`AGENTMAIL_INBOX_ID` to your receiving inbox's **email address**. In fish, add
-these settings to your existing `.env` file, then reload it:
+`AGENTMAIL_INBOX_ID` to your receiving inbox's **email address**, in the shared
+`.env` file:
 
-```fish
-set -gx AGENTMAIL_API_KEY 'your-api-key'
-set -gx AGENTMAIL_INBOX_ID 'your-inbox@agentmail.to'
+```sh
+AGENTMAIL_API_KEY='your-api-key'
+AGENTMAIL_INBOX_ID='your-inbox@agentmail.to'
 ```
 
-```fish
-source .env
-```
+Keep existing settings when adding these to a shared `.env`. Old `MAILSLURP_*`
+settings are no longer used.
 
-For a new configuration, copy `.env.fish.example` to `.env` and fill in the
-values locally. Keep existing settings when adding these to a shared `.env`.
-`.env.example` is available for bash/zsh users; bash-style assignments cannot be
-sourced directly in fish. Old `MAILSLURP_*` settings are no longer used.
-
-The script does not load credentials files automatically. `.env.fish`, `.env`,
-legacy `env.sh` files, virtual environments, and private email directories are
-ignored by Git. Keep real email exports in `private_emails/` or `raw_emails/`;
+`danamon` loads `.env` from this repository automatically; nothing else is read.
+`.env`, `.env.*` backups, legacy `env.sh` files, virtual environments, and
+private email directories are ignored by Git. Keep real email exports in `private_emails/` or `raw_emails/`;
 `fixtures/` is only for sanitized examples.
 
 ### Try the supplied examples without credentials or network access
 
 ```fish
-python danamon.py 2024-10-03 --fixtures fixtures --rate 12636 --preview
-python danamon.py 2024-10-03 --fixtures fixtures --rate 12636 --tsv
+danamon 2024-10-03 --fixtures fixtures --rate 12636 --preview
+danamon 2024-10-03 --fixtures fixtures --rate 12636 --tsv
 ```
 
 The second command produces exactly `fixtures/expected.tsv`: three rows totalling
@@ -94,13 +92,13 @@ even a fixture preview fetches the latest exchange rate.
 
 ```fish
 # Preview only; also the default when no output option is supplied:
-python danamon.py 2026-10-20 --preview
+danamon 2026-10-20 --preview
 
 # Display the preview and copy the validated batch immediately:
-python danamon.py 2026-10-20 --copy
+danamon 2026-10-20 --copy
 
 # Optional manual divisor instead of a network lookup:
-python danamon.py 2026-10-20 --copy --rate 12636
+danamon 2026-10-20 --copy --rate 12636
 ```
 
 The start date also limits which emails are read. A notification can only arrive
@@ -201,9 +199,7 @@ that were not included in the forwarded files.
 For October 2026, preview the batch with:
 
 ```fish
-vf activate up
-source .env
-python danamon.py 2026-10-01 --until 2026-11-01 --preview
+danamon 2026-10-01 --until 2026-11-01 --preview
 ```
 
 Once you have checked the preview, use the same command with `--copy` instead of
@@ -277,10 +273,9 @@ source because notification emails may not cover every transaction.
 ### Tests
 
 ```fish
-vf activate up
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
+uv run pytest -q
 ```
 
-Tests use the sanitized fixtures and mock HTTP/clipboard calls; they do not need
-credentials, contact live services, or modify your clipboard.
+`uv sync` installs pytest along with the runtime dependencies. Tests use the
+sanitized fixtures and mock HTTP/clipboard calls; they do not need credentials,
+read `.env`, contact live services, or modify your clipboard.

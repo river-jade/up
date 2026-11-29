@@ -4,12 +4,18 @@ import os
 import csv
 
 from decimal import Decimal
+from pathlib import Path
 import requests
 import sys
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
 from pymaybe import maybe
+
+# The project's .env (src/up/__init__.py -> repository root). Variables
+# already set in the environment take priority over the file.
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 def convert_json_to_csv(start_date):
@@ -98,10 +104,15 @@ def convert_from_rfc3339(rfc3339_str):
     return date_str
 
 
-if __name__ == "__main__":
+def main():
+    load_dotenv(ENV_FILE)
     if len(sys.argv) < 2:
-        print("Usage: python script.py <start_date_in yyyy-mm-dd>")
+        print("Usage: up <start_date_in yyyy-mm-dd>", file=sys.stderr)
         sys.exit(1)
 
     start_date = convert_to_rfc3339(sys.argv[1])
     convert_json_to_csv(start_date)
+
+
+if __name__ == "__main__":
+    main()
