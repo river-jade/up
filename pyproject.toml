@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-up = "up:main"
+up = "up:cli"
 danamon = "danamon:cli"
 
 [build-system]

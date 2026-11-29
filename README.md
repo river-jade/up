@@ -38,11 +38,21 @@ still works. There is no need to `source .env`.
 
 This is a simple Python script to poll the Up Banking API and retrieve the most recent transactions. It prints the output to standard out in TSV format, with the same columns as the CSV export from the app. Much more convenient in my experience than exporting from the app, and importing the CSV file from there.
 
-I usually run it like this `up 2024-05-17 | pbcopy`, which allows me to easily paste it into a spreadsheet.
+I usually run it with `--copy`, which puts the TSV on the macOS clipboard so I can
+paste it straight into a spreadsheet:
+
+```fish
+up 2024-05-17 --copy
+```
+
+Without `--copy`, the TSV goes to stdout (for example `up 2024-05-17 > october.tsv`).
+`--copy` only touches the clipboard once every page has been fetched successfully;
+an API error, or no transactions since the start date, leaves it unchanged.
 
 Up reads `UP_ACCOUNT_ID` and `UP_ACCESS_TOKEN` from the environment or from the
 shared `.env` (see [Settings](#settings-env)). Missing Up settings stop the import
-before contacting the API.
+before contacting the API. API errors are reported on stderr with a non-zero
+exit status.
 
 ## Danamon
 
