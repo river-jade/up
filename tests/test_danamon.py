@@ -183,12 +183,15 @@ def test_zero_fee_gopay():
 
 
 @pytest.mark.parametrize("value,expected", [("Rp123.450,00", "123450"), ("Rp 1.234,56", "1234.56"),
-                                           ("Rp0,50", "0.50"), ("Rp81500", "81500")])
+                                           ("Rp0,50", "0.50"), ("Rp81500", "81500"),
+                                           ("Rp380,000.00", "380000"), ("Rp 1,234.56", "1234.56"),
+                                           ("Rp0.50", "0.50"), ("Rp1,000", "1000")])
 def test_exact_rupiah_parsing(value, expected):
     assert d.parse_amount(value) == Decimal(expected)
 
 
-@pytest.mark.parametrize("value", ["Rp1,234.56", "Rp12.34,00", "Rp-10,00", "NaN", "Rp1,2", "123450"])
+@pytest.mark.parametrize("value", ["Rp12.34,00", "Rp12,34.00", "Rp1.000.00", "Rp1,000,00",
+                                   "Rp-10,00", "Rp-10.00", "NaN", "Rp1,2", "Rp1.2", "123450"])
 def test_reject_ambiguous_amounts(value):
     with pytest.raises(d.ImportProblem):
         d.parse_amount(value)

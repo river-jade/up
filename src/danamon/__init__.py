@@ -97,11 +97,15 @@ def subject_kind(subject):
 
 
 def parse_amount(value):
-    # Accept Indonesian grouping/decimal separators only; never guess US notation.
-    match = re.fullmatch(r"Rp\s*([0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,([0-9]{2}))?", value)
-    if not match:
-        raise ImportProblem("invalid rupiah amount")
-    return Decimal(match[1].replace(".", "") + "." + (match[2] or "00"))
+    # Danamon switched from Indonesian (Rp1.234,56) to US/UK (Rp1,234.56) notation.
+    # Accept both: groups are always 3 digits and decimals always 2, so no value
+    # matches both patterns and nothing has to be guessed.
+    for group, decimal in ((".", ","), (",", ".")):
+        g, d = re.escape(group), re.escape(decimal)
+        match = re.fullmatch(rf"Rp\s*([0-9]+|[0-9]{{1,3}}(?:{g}[0-9]{{3}})+)(?:{d}([0-9]{{2}}))?", value)
+        if match:
+            return Decimal(match[1].replace(group, "") + "." + (match[2] or "00"))
+    raise ImportProblem("invalid rupiah amount")
 
 
 def parse_bank_date(value):
@@ -150,7 +154,7 @@ def parse_email(email):
             raise ImportProblem("missing " + label)
         return value
 
-    if required("status").casefold() != "successful":
+    if required("status").casefold() not in ["successful", "success"]:
         raise ImportProblem("transaction status is not Successful")
     reference = required("reference no")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9/_-]{0,127}", reference):
